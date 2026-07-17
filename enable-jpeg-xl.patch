@@ -1,0 +1,9 @@
+diff --git a/debian/rules b/debian/rules
+--- a/debian/rules
++++ b/debian/rules
+@@ -151,4 +151,4 @@ endif
+ # jpegxl is not in Ubuntu main
+ ifeq ($(shell dpkg-vendor --derives-from Ubuntu && echo yes),yes)
+-	EXTRA_CMAKE_ARGUMENTS += -DUSE_JPEGXL=OFF
++	EXTRA_CMAKE_ARGUMENTS += -DUSE_JPEGXL=ON
+ endif
