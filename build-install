@@ -102,7 +102,7 @@ function installed_webkit_packages {
   local status='' package='' source=''
 
   while IFS=$'\t' read -r status package source; do
-    if [[ $status == 'ii ' && $source == "$c_source_package" ]]; then
+    if [[ $status == installed && $source == "$c_source_package" ]]; then
       echo "${package%%:*}"
     fi
   done
@@ -165,7 +165,7 @@ function installed_source_version {
 
 function collect_installed_packages {
   mapfile -t v_installed_packages < <(
-    dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${source:Package}\n' |
+    dpkg-query -W -f='${db:Status-Status}\t${binary:Package}\t${source:Package}\n' |
       installed_webkit_packages
   )
 }
