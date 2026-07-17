@@ -126,7 +126,7 @@ function should_build {
   local target_version=$2
   local force=$3
 
-  [[ -n $force || (-n $installed_version && $installed_version != "$target_version") ]]
+  [[ -n $force || $installed_version != "$target_version" ]]
 }
 
 function cleanup {
@@ -153,7 +153,9 @@ function find_versions {
 }
 
 function installed_source_version {
-  dpkg-query -W -f='${source:Version}' "$c_probe_package" 2>/dev/null || true
+  local package=$1
+
+  dpkg-query -W -f='${source:Version}' "$package"
 }
 
 function collect_installed_packages {
@@ -161,11 +163,6 @@ function collect_installed_packages {
     dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${source:Package}\n' |
       installed_webkit_packages
   )
-
-  if [[ ${#v_installed_packages[@]} -eq 0 ]]; then
-    echo >&2 "No installed packages from source package $c_source_package"
-    return 1
-  fi
 }
 
 function acquire_source {
@@ -224,18 +221,23 @@ function main {
   check_release "${VERSION_CODENAME:-}"
 
   find_versions
-  local installed_version
-  installed_version=$(installed_source_version)
-  if ! should_build "$installed_version" "$v_target_version" "$v_force"; then
-    if [[ -z $installed_version ]]; then
-      echo 'WebKitGTK is not installed; skipping the JPEG XL overlay.'
-    else
-      echo "WebKitGTK $v_target_version with JPEG XL is already installed."
+  collect_installed_packages
+  if [[ ${#v_installed_packages[@]} -eq 0 ]]; then
+    if [[ -n $v_force ]]; then
+      echo >&2 "No installed packages from source package $c_source_package"
+      return 1
     fi
+    echo 'WebKitGTK is not installed; skipping the JPEG XL overlay.'
     return 0
   fi
 
-  collect_installed_packages
+  local installed_version
+  installed_version=$(installed_source_version "${v_installed_packages[0]}")
+  if ! should_build "$installed_version" "$v_target_version" "$v_force"; then
+    echo "WebKitGTK $v_target_version with JPEG XL is already installed."
+    return 0
+  fi
+
   prepare_temporary_paths
   acquire_source
   patch_and_build
