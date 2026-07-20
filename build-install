@@ -279,6 +279,27 @@ function patch_and_build {
   # disables ccache for GTK4 because it cannot reuse the GTK3 build in the same
   # package; persistent repository builds can reuse earlier GTK4 builds instead.
   local rules_file=$v_source_dir/debian/rules
+  local ccache_path=
+  if [[ -v CCACHE_DIR ]]; then
+    if [[ -z $CCACHE_DIR ]] || ! ccache_path=$(command -v ccache); then
+      echo 'A persistent CCACHE_DIR requires the ccache executable.' >&2
+      return 1
+    fi
+    if [[ -z ${CCACHE_BASEDIR:-} ]]; then
+      echo 'A persistent CCACHE_DIR requires CCACHE_BASEDIR for portable hits.' >&2
+      return 1
+    fi
+
+    local canonical_base canonical_source
+    canonical_base=$(realpath -m -- "$CCACHE_BASEDIR")
+    canonical_source=$(realpath -m -- "$v_source_dir")
+    if [[ $canonical_source != "$canonical_base" && $canonical_source != "$canonical_base"/* ]]; then
+      printf 'CCACHE_BASEDIR must contain the WebKit source tree: %s\n' \
+        "$canonical_base" >&2
+      return 1
+    fi
+  fi
+
   perl -i -pe '
     if (/^export CCACHE_DIR=/) {
       $_ = "CCACHE_DIR ?= \$(CURDIR)/ccache\nexport CCACHE_DIR\n";
@@ -293,7 +314,10 @@ function patch_and_build {
     echo 'Failed to enable the persistent cache for the GTK4 build.' >&2
     return 1
   fi
-  grep -Eq '^[[:space:]]*\$\(GTK4_BUILD\) dh_auto_configure' "$rules_file"
+  if ! grep -Eq '^[[:space:]]*\$\(GTK4_BUILD\) dh_auto_configure' "$rules_file"; then
+    echo 'Failed to find the cache-enabled GTK4 configure command.' >&2
+    return 1
+  fi
 
   local build_environment=(
     env -i
@@ -305,11 +329,14 @@ function patch_and_build {
   local environment_variable
   for environment_variable in \
     CCACHE_DIR CCACHE_BASEDIR CCACHE_COMPILERCHECK CCACHE_CONFIGPATH \
-    CCACHE_NOHASHDIR CCACHE_REMOTE_STORAGE; do
+    CCACHE_NOHASHDIR CCACHE_REMOTE_STORAGE CCACHE_SLOPPINESS; do
     if [[ -v $environment_variable ]]; then
       build_environment+=("$environment_variable=${!environment_variable}")
     fi
   done
+  if [[ -v CCACHE_DIR && ! -v CCACHE_SLOPPINESS ]]; then
+    build_environment+=(CCACHE_SLOPPINESS=time_macros)
+  fi
 
   (
     cd "$v_source_dir"
@@ -322,6 +349,17 @@ function patch_and_build {
       DEB_BUILD_OPTIONS="parallel=$v_jobs nocheck nodoc noautodbgsym" \
       dpkg-buildpackage -b -uc -us
   )
+
+  if [[ -v CCACHE_DIR ]]; then
+    local build_tree
+    for build_tree in build-soup3 build-gtk4; do
+      if ! grep -Fq "LAUNCHER = $ccache_path " \
+        "$v_source_dir/$build_tree/build.ninja"; then
+        printf 'Persistent ccache is not active in %s.\n' "$build_tree" >&2
+        return 1
+      fi
+    done
+  fi
 }
 
 function copy_build_outputs {
