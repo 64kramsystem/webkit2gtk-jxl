@@ -13,6 +13,7 @@ c_probe_package=libwebkit2gtk-4.1-0
 c_source_package=webkit2gtk
 c_help="Usage: $(basename "$0") [--force] [--build-only OUTPUT_DIR --build-root DIR] [--jobs N]"
 c_repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+c_system_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 v_force=
 v_build_only=
@@ -259,13 +260,44 @@ function acquire_source {
 function patch_and_build {
   patch --batch --forward -d "$v_source_dir" -p1 < "$c_repo_dir/enable-jpeg-xl.patch"
 
+  # Ubuntu's packaging defaults CCACHE_DIR to a disposable directory inside the
+  # source tree. Keep that fallback for interactive builds, but allow repository
+  # automation to supply a persistent cache shared with another machine.
+  local rules_file=$v_source_dir/debian/rules
+  perl -i -pe '
+    if (/^export CCACHE_DIR=/) {
+      $_ = "CCACHE_DIR ?= \$(CURDIR)/ccache\nexport CCACHE_DIR\n";
+    }
+  ' "$rules_file"
+  # shellcheck disable=SC2016 # Make syntax; $(CURDIR) must stay literal.
+  grep -Fxq 'CCACHE_DIR ?= $(CURDIR)/ccache' "$rules_file"
+  grep -Fxq 'export CCACHE_DIR' "$rules_file"
+
+  local build_environment=(
+    env -i
+    "HOME=${HOME:-/tmp}"
+    LANG=C.UTF-8
+    LC_ALL=C.UTF-8
+    "PATH=$c_system_path"
+  )
+  local environment_variable
+  for environment_variable in \
+    CCACHE_DIR CCACHE_BASEDIR CCACHE_COMPILERCHECK CCACHE_CONFIGPATH \
+    CCACHE_NOHASHDIR CCACHE_REMOTE_STORAGE; do
+    if [[ -v $environment_variable ]]; then
+      build_environment+=("$environment_variable=${!environment_variable}")
+    fi
+  done
+
   (
     cd "$v_source_dir"
-    DEBFULLNAME=64kramsystem \
+    "${build_environment[@]}" \
+      DEBFULLNAME=64kramsystem \
       DEBEMAIL=64kramsystem@users.noreply.github.com \
       dch --newversion "$v_target_version" --distribution noble \
         'Enable JPEG XL image decoding.'
-    DEB_BUILD_OPTIONS="parallel=$v_jobs nocheck nodoc noautodbgsym" \
+    "${build_environment[@]}" \
+      DEB_BUILD_OPTIONS="parallel=$v_jobs nocheck nodoc noautodbgsym" \
       dpkg-buildpackage -b -uc -us
   )
 }

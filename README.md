@@ -44,6 +44,10 @@ This mode writes the binary `.changes` file and every `.deb` it references to th
 It does not update APT, install dependencies or packages, change package holds, or require root. Its
 source path is always `BUILD_ROOT/webkit2gtk`, and it preserves the caller's `CCACHE_DIR`,
 `CCACHE_BASEDIR`, `CCACHE_COMPILERCHECK`, and `CCACHE_NOHASHDIR` environment.
+Ubuntu's source-package fallback cache remains available when `CCACHE_DIR` is unset. Build commands
+use a minimal environment and the system toolchain path so an activated Python or Ruby environment
+cannot substitute its own CMake or other packaging tools. The documented ccache variables are
+copied into that environment explicitly.
 
 ## Verify decoding
 
