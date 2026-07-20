@@ -43,7 +43,7 @@ mkdir -p /var/lib/sav-apt/{output,work}
 This mode writes the binary `.changes` file and every `.deb` it references to the output directory.
 It does not update APT, install dependencies or packages, change package holds, or require root. Its
 source path is always `BUILD_ROOT/webkit2gtk`, and it preserves the caller's `CCACHE_DIR`,
-`CCACHE_BASEDIR`, `CCACHE_COMPILERCHECK`, and `CCACHE_HASHDIR` environment.
+`CCACHE_BASEDIR`, `CCACHE_COMPILERCHECK`, and `CCACHE_NOHASHDIR` environment.
 
 ## Verify decoding
 
