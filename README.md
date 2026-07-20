@@ -28,6 +28,23 @@ sudo ./build-install
 
 Source archives, build products, and temporary apt source definitions are removed on every exit.
 
+## Build packages without installing them
+
+Repository automation can build the complete binary package set as an unprivileged user. The caller
+must provide an existing empty output directory and an existing build root; required build
+dependencies and Noble source indices must already be configured:
+
+```bash
+mkdir -p /var/lib/sav-apt/{output,work}
+./build-install --build-only /var/lib/sav-apt/output \
+  --build-root /var/lib/sav-apt/work --jobs 2
+```
+
+This mode writes the binary `.changes` file and every `.deb` it references to the output directory.
+It does not update APT, install dependencies or packages, change package holds, or require root. Its
+source path is always `BUILD_ROOT/webkit2gtk`, and it preserves the caller's `CCACHE_DIR`,
+`CCACHE_BASEDIR`, `CCACHE_COMPILERCHECK`, and `CCACHE_HASHDIR` environment.
+
 ## Verify decoding
 
 After a successful build, compile the probe and create a one-pixel JPEG XL image:

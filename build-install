@@ -11,31 +11,72 @@ c_overlay_revision=1
 c_overlay_suffix=+jxl$c_overlay_revision
 c_probe_package=libwebkit2gtk-4.1-0
 c_source_package=webkit2gtk
-c_help="Usage: $(basename "$0") [--force]"
+c_help="Usage: $(basename "$0") [--force] [--build-only OUTPUT_DIR --build-root DIR] [--jobs N]"
 c_repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 v_force=
+v_build_only=
+v_output_dir=
+v_build_root=
+v_jobs=$(nproc)
 v_build_dir=
 v_source_file=
 v_source_dir=
+v_cleanup_build=
 v_repository_version=
 v_target_version=
 v_installed_packages=()
 
 function decode_arguments {
-  if [[ $# -gt 1 ]]; then
+  local parameters
+  parameters=$(getopt --options fh --long force,help,build-only:,build-root:,jobs: \
+    --name "$(basename "$0")" -- "$@")
+  eval set -- "$parameters"
+
+  while true; do
+    case $1 in
+      -f|--force)
+        v_force=1
+        shift
+        ;;
+      --build-only)
+        v_build_only=1
+        v_output_dir=$2
+        shift 2
+        ;;
+      --build-root)
+        v_build_root=$2
+        shift 2
+        ;;
+      --jobs)
+        v_jobs=$2
+        shift 2
+        ;;
+      -h|--help)
+        echo "$c_help"
+        exit 0
+        ;;
+      --)
+        shift
+        break
+        ;;
+    esac
+  done
+
+  if [[ $# -ne 0 || ! $v_jobs =~ ^[1-9][0-9]*$ ]]; then
     echo >&2 "$c_help"
     return 1
   fi
 
-  case ${1:-} in
-    '') ;;
-    --force) v_force=1 ;;
-    *)
-      echo >&2 "$c_help"
+  if [[ -n $v_build_only ]]; then
+    if [[ -z $v_output_dir || -z $v_build_root ]]; then
+      echo >&2 'Build-only mode requires --build-only OUTPUT_DIR and --build-root DIR.'
       return 1
-      ;;
-  esac
+    fi
+  elif [[ -n $v_output_dir || -n $v_build_root ]]; then
+    echo >&2 '--build-root is valid only with --build-only.'
+    return 1
+  fi
 }
 
 function check_root {
@@ -138,15 +179,39 @@ function cleanup {
   if [[ -n $v_source_file ]]; then
     rm -f -- "$v_source_file"
   fi
-  if [[ -n $v_build_dir ]]; then
-    rm -rf -- "$v_build_dir"
+  if [[ -n $v_cleanup_build && -n $v_build_dir ]]; then
+    find "$v_build_dir" -mindepth 1 -delete
+    rmdir -- "$v_build_dir"
   fi
 }
 
 function prepare_temporary_paths {
   v_build_dir=$(mktemp -d --tmpdir=/var/tmp webkit2gtk-jxl.XXXXXXXXXX)
+  v_cleanup_build=1
   v_source_file=/etc/apt/sources.list.d/webkit2gtk-jxl-src-$$.sources
   trap cleanup EXIT
+}
+
+function prepare_build_only_paths {
+  if [[ ! -d $v_output_dir || ! -d $v_build_root ]]; then
+    echo >&2 'Build-only output and build-root paths must already be directories.'
+    return 1
+  fi
+  if [[ -n $(find "$v_output_dir" -mindepth 1 -print -quit) ]]; then
+    echo >&2 "Build-only output directory is not empty: $v_output_dir"
+    return 1
+  fi
+
+  v_output_dir=$(realpath -e -- "$v_output_dir")
+  v_build_root=$(realpath -e -- "$v_build_root")
+  if [[ $v_build_root == / ]]; then
+    echo >&2 'Refusing to use / as the build root.'
+    return 1
+  fi
+
+  v_build_dir=$v_build_root/webkit2gtk
+  mkdir -p -- "$v_build_dir"
+  find "$v_build_dir" -mindepth 1 -delete
 }
 
 function find_versions {
@@ -171,10 +236,12 @@ function collect_installed_packages {
 }
 
 function acquire_source {
-  write_source_file "$v_source_file"
-  apt-get update
-  apt-get build-dep -y "$c_source_package=$v_repository_version"
-  apt-get install -y libjxl-dev devscripts
+  if [[ -z $v_build_only ]]; then
+    write_source_file "$v_source_file"
+    apt-get update
+    apt-get build-dep -y "$c_source_package=$v_repository_version"
+    apt-get install -y libjxl-dev devscripts
+  fi
 
   (
     cd "$v_build_dir"
@@ -198,9 +265,56 @@ function patch_and_build {
       DEBEMAIL=64kramsystem@users.noreply.github.com \
       dch --newversion "$v_target_version" --distribution noble \
         'Enable JPEG XL image decoding.'
-    DEB_BUILD_OPTIONS="parallel=$(nproc) nocheck nodoc noautodbgsym" \
+    DEB_BUILD_OPTIONS="parallel=$v_jobs nocheck nodoc noautodbgsym" \
       dpkg-buildpackage -b -uc -us
   )
+}
+
+function copy_build_outputs {
+  local architecture=${DEB_HOST_ARCH:-amd64}
+  local changes_files=()
+  mapfile -d '' -t changes_files < <(
+    find "$v_build_dir" -maxdepth 1 -type f \
+      -name "${c_source_package}_*_${architecture}.changes" -print0
+  )
+  if [[ ${#changes_files[@]} -ne 1 ]]; then
+    echo >&2 "Expected one binary changes file, found ${#changes_files[@]}"
+    return 1
+  fi
+
+  local changes_file=${changes_files[0]}
+  local changes_version
+  changes_version=$(sed -n 's/^Version: //p' "$changes_file")
+  if [[ $changes_version != "$v_target_version" ]]; then
+    echo >&2 "Unexpected changes version: $changes_version"
+    return 1
+  fi
+
+  local filenames=()
+  mapfile -t filenames < <(
+    awk '
+      /^Files:/ { in_files=1; next }
+      in_files && /^[^ ]/ { exit }
+      in_files && /^ / && $5 ~ /\.deb$/ { print $5 }
+    ' "$changes_file"
+  )
+  if [[ ${#filenames[@]} -eq 0 ]]; then
+    echo >&2 'The changes file references no binary packages.'
+    return 1
+  fi
+
+  local filename
+  for filename in "${filenames[@]}"; do
+    if [[ $filename == */* || ! -f $v_build_dir/$filename ]]; then
+      echo >&2 "Invalid or missing changes entry: $filename"
+      return 1
+    fi
+  done
+
+  install -m 0644 "$changes_file" "$v_output_dir/"
+  for filename in "${filenames[@]}"; do
+    install -m 0644 "$v_build_dir/$filename" "$v_output_dir/"
+  done
 }
 
 function install_packages {
@@ -219,13 +333,25 @@ function install_packages {
 
 function main {
   decode_arguments "$@"
-  check_root
+  if [[ -n $v_build_only ]]; then
+    prepare_build_only_paths
+  else
+    check_root
+  fi
 
   # shellcheck source=/etc/os-release
   source /etc/os-release
   check_release "${VERSION_CODENAME:-}"
 
   find_versions
+  if [[ -n $v_build_only ]]; then
+    acquire_source
+    patch_and_build
+    copy_build_outputs
+    echo "Built WebKitGTK $v_target_version with JPEG XL in $v_output_dir."
+    return 0
+  fi
+
   collect_installed_packages
   if [[ ${#v_installed_packages[@]} -eq 0 ]]; then
     if [[ -n $v_force ]]; then
