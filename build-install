@@ -275,16 +275,25 @@ function patch_and_build {
 
   # Ubuntu's packaging defaults CCACHE_DIR to a disposable directory inside the
   # source tree. Keep that fallback for interactive builds, but allow repository
-  # automation to supply a persistent cache shared with another machine.
+  # automation to supply a persistent cache shared with another machine. Debian
+  # disables ccache for GTK4 because it cannot reuse the GTK3 build in the same
+  # package; persistent repository builds can reuse earlier GTK4 builds instead.
   local rules_file=$v_source_dir/debian/rules
   perl -i -pe '
     if (/^export CCACHE_DIR=/) {
       $_ = "CCACHE_DIR ?= \$(CURDIR)/ccache\nexport CCACHE_DIR\n";
     }
+    s/^(\s*\$\(GTK4_BUILD\)) WK_USE_CCACHE=NO (dh_auto_configure)/$1 $2/;
   ' "$rules_file"
   # shellcheck disable=SC2016 # Make syntax; $(CURDIR) must stay literal.
   grep -Fxq 'CCACHE_DIR ?= $(CURDIR)/ccache' "$rules_file"
   grep -Fxq 'export CCACHE_DIR' "$rules_file"
+  # shellcheck disable=SC2016 # Make syntax; $(GTK4_BUILD) must stay literal.
+  if grep -Fq '$(GTK4_BUILD) WK_USE_CCACHE=NO dh_auto_configure' "$rules_file"; then
+    echo 'Failed to enable the persistent cache for the GTK4 build.' >&2
+    return 1
+  fi
+  grep -Eq '^[[:space:]]*\$\(GTK4_BUILD\) dh_auto_configure' "$rules_file"
 
   local build_environment=(
     env -i
