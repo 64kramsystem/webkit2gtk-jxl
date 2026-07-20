@@ -11,7 +11,7 @@ c_overlay_revision=1
 c_overlay_suffix=+jxl$c_overlay_revision
 c_probe_package=libwebkit2gtk-4.1-0
 c_source_package=webkit2gtk
-c_help="Usage: $(basename "$0") [--force] [--build-only OUTPUT_DIR --build-root DIR] [--jobs N]"
+c_help="Usage: $(basename "$0") [--force] [--build-only OUTPUT_DIR --build-root DIR] [--jobs N] [--repository-version VERSION]"
 c_repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 c_system_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -25,12 +25,13 @@ v_source_file=
 v_source_dir=
 v_cleanup_build=
 v_repository_version=
+v_repository_version_override=
 v_target_version=
 v_installed_packages=()
 
 function decode_arguments {
   local parameters
-  parameters=$(getopt --options fh --long force,help,build-only:,build-root:,jobs: \
+  parameters=$(getopt --options fh --long force,help,build-only:,build-root:,jobs:,repository-version: \
     --name "$(basename "$0")" -- "$@")
   eval set -- "$parameters"
 
@@ -51,6 +52,10 @@ function decode_arguments {
         ;;
       --jobs)
         v_jobs=$2
+        shift 2
+        ;;
+      --repository-version)
+        v_repository_version_override=$2
         shift 2
         ;;
       -h|--help)
@@ -74,9 +79,13 @@ function decode_arguments {
       echo >&2 'Build-only mode requires --build-only OUTPUT_DIR and --build-root DIR.'
       return 1
     fi
-  elif [[ -n $v_output_dir || -n $v_build_root ]]; then
-    echo >&2 '--build-root is valid only with --build-only.'
+  elif [[ -n $v_output_dir || -n $v_build_root || -n $v_repository_version_override ]]; then
+    echo >&2 '--build-root and --repository-version are valid only with --build-only.'
     return 1
+  fi
+
+  if [[ -n $v_repository_version_override ]]; then
+    dpkg --validate-version "$v_repository_version_override"
   fi
 }
 
@@ -216,10 +225,14 @@ function prepare_build_only_paths {
 }
 
 function find_versions {
-  v_repository_version=$(
-    apt-cache madison "$c_probe_package" |
-      repository_version_from_madison
-  )
+  if [[ -n $v_repository_version_override ]]; then
+    v_repository_version=$v_repository_version_override
+  else
+    v_repository_version=$(
+      apt-cache madison "$c_probe_package" |
+        repository_version_from_madison
+    )
+  fi
   v_target_version=$v_repository_version$c_overlay_suffix
 }
 
