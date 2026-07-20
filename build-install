@@ -281,7 +281,11 @@ function patch_and_build {
   local rules_file=$v_source_dir/debian/rules
   local ccache_path=
   if [[ -v CCACHE_DIR ]]; then
-    if [[ -z $CCACHE_DIR ]] || ! ccache_path=$(command -v ccache); then
+    if [[ -z $CCACHE_DIR ]]; then
+      echo 'CCACHE_DIR must not be empty.' >&2
+      return 1
+    fi
+    if ! ccache_path=$(PATH=$c_system_path command -v ccache); then
       echo 'A persistent CCACHE_DIR requires the ccache executable.' >&2
       return 1
     fi
@@ -351,13 +355,23 @@ function patch_and_build {
   )
 
   if [[ -v CCACHE_DIR ]]; then
-    local build_tree
+    local build_tree configured_cxx
     for build_tree in build-soup3 build-gtk4; do
-      if ! grep -Fq "LAUNCHER = $ccache_path " \
+      if grep -Fq "LAUNCHER = $ccache_path " \
         "$v_source_dir/$build_tree/build.ninja"; then
-        printf 'Persistent ccache is not active in %s.\n' "$build_tree" >&2
-        return 1
+        continue
       fi
+
+      configured_cxx=$(sed -n \
+        's/^CMAKE_CXX_COMPILER:[^=]*=//p' \
+        "$v_source_dir/$build_tree/CMakeCache.txt")
+      if [[ -n $configured_cxx ]] && \
+        [[ $(readlink -f -- "$configured_cxx") == $(readlink -f -- "$ccache_path") ]]; then
+        continue
+      fi
+
+      printf 'Persistent ccache is not active in %s.\n' "$build_tree" >&2
+      return 1
     done
   fi
 }
